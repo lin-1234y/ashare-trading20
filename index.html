@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>多股网格 FIFO 盈亏跟踪器</title>
+    
+    <!-- iOS PWA 专属全屏与隐藏地址栏设置 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="网格控制台">
+    <link rel="manifest" href="manifest.json">
+
+    <style>
+        :root {
+            --ios-blue: #007aff;
+            --ios-green: #34c759;
+            --ios-red: #ff3b30;
+            --ios-bg: #f2f2f7;
+            --ios-card: #ffffff;
+            --ios-text: #000000;
+            --ios-secondary-text: #8e8e93;
+            --ios-border: #e5e5ea;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+            background-color: var(--ios-bg);
+            color: var(--ios-text);
+            line-height: 1.4;
+            padding-bottom: 80px;
+        }
+
+        .header {
+            background-color: var(--ios-card);
+            padding: 30px 16px 12px 16px;
+            border-bottom: 1px solid var(--ios-border);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .header h1 { font-size: 20px; font-weight: 700; text-align: center; }
+
+        .container { padding: 16px; max-width: 650px; margin: 0 auto; }
+
+        /* 仪表盘 */
+        .dashboard {
+            background: linear-gradient(135deg, #1f2937, #111827);
+            color: #ffffff;
+            border-radius: 16px;
+            padding: 20px;
+            margin-bottom: 16px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+
+        .dashboard-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+        .dashboard-title { font-size: 13px; color: #9ca3af; text-transform: uppercase; }
+        .stock-selector-wrap select { background-color: #374151; color: white; border: none; padding: 4px 8px; font-size: 12px; border-radius: 6px; outline: none; }
+
+        .main-pnl { font-size: 32px; font-weight: 700; margin-bottom: 16px; }
+        .pnl-positive { color: var(--ios-green) !important; }
+        .pnl-negative { color: var(--ios-red) !important; }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; border-top: 1px solid #374151; padding-top: 12px; }
+        .stat-item .label { font-size: 12px; color: #9ca3af; }
+        .stat-item .value { font-size: 15px; font-weight: 600; margin-top: 2px; }
+        .dashboard-breakdown { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #374151; font-size: 13px; }
+        .breakdown-item { display: flex; justify-content: space-between; margin-bottom: 6px; }
+
+        /* 快捷预设标签样式 */
+        .preset-tags { display: flex; gap: 8px; margin-bottom: 12px; overflow-x: auto; padding-bottom: 4px; }
+        .tag-btn { background-color: #e5e5ea; color: #3a3a3c; border: none; padding: 6px 12px; font-size: 12px; font-weight: 600; border-radius: 14px; cursor: pointer; white-space: nowrap; }
+        .tag-btn.active { background-color: var(--ios-blue); color: white; }
+
+        /* 卡片样式 */
+        .card { background-color: var(--ios-card); border-radius: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--ios-border); }
+        .card-title { font-size: 16px; font-weight: 600; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+
+        .form-group { margin-bottom: 12px; }
+        .form-group label { display: block; font-size: 13px; color: var(--ios-secondary-text); margin-bottom: 4px; }
+
+        input, select { width: 100%; padding: 10px 12px; border: 1px solid var(--ios-border); border-radius: 8px; font-size: 15px; background-color: #fafafa; outline: none; -webkit-appearance: none; }
+        input:focus, select:focus { border-color: var(--ios-blue); background-color: #ffffff; }
+
+        .btn { background-color: var(--ios-blue); color: white; border: none; border-radius: 8px; padding: 12px; font-size: 15px; font-weight: 600; width: 100%; cursor: pointer; text-align: center; }
+        .btn:active { opacity: 0.8; }
+        .btn-secondary { background-color: #e5e5ea; color: #3a3a3c; margin-top: 8px; }
+        .btn-danger { background-color: var(--ios-red); color: white; }
+        .btn-sm { padding: 4px 8px; font-size: 12px; border-radius: 4px; width: auto; display: inline-block; }
+
+        .segmented-control { display: flex; background-color: #eee; padding: 2px; border-radius: 8px; margin-bottom: 12px; }
+        .segmented-control button { flex: 1; border: none; padding: 8px; font-size: 14px; font-weight: 600; border-radius: 6px; background: transparent; color: #3a3a3c; cursor: pointer; }
+        .segmented-control button.active.buy { background-color: var(--ios-green); color: white; }
+        .segmented-control button.active.sell { background-color: var(--ios-red); color: white; }
+
+        .list-item { padding: 12px 0; border-bottom: 1px solid var(--ios-border); font-size: 14px; }
+        .list-item:last-child { border-bottom: none; }
+        .list-row { display: flex; justify-content: space-between; align-items: center; }
+
+        .badge { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: white; }
+        .badge-buy { background-color: var(--ios-green); }
+        .badge-sell { background-color: var(--ios-red); }
+        .badge-stock { background-color: #5856d6; margin-right: 4px; }
+        
+        .text-muted { font-size: 12px; color: var(--ios-secondary-text); }
+        .matching-log { font-family: monospace; font-size: 11px; background-color: #f8f9fa; padding: 8px; border-radius: 6px; margin-top: 6px; border-left: 3px solid var(--ios-blue); color: #4b5563; line-height: 1.5; }
+        .action-links { display: flex; gap: 12px; margin-top: 6px; justify-content: flex-end; }
+        .action-links span { font-size: 12px; color: var(--ios-blue); cursor: pointer; }
+        .action-links span.del { color: var(--ios-red); }
+
+        /* 阶段统计独立小面板 */
+        .stage-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; text-align: center; }
+        .stage-box { background-color: #f8f9fa; border: 1px solid var(--ios-border); padding: 10px 4px; border-radius: 8px; }
+        .stage-box .s-label { font-size: 11px; color: var(--ios-secondary-text); }
+        .stage-box .s-value { font-size: 13px; font-weight: 700; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* 沙盒独立表格 */
+        .sim-table-wrap { width: 100%; overflow-x: auto; margin-top: 12px; border: 1px solid var(--ios-border); border-radius: 8px; }
+        .sim-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; background-color: #ffffff; min-width: 500px; }
+        .sim-table th { background-color: #f4f4f7; padding: 10px; font-weight: 600; border-bottom: 1px solid var(--ios-border); }
+        .sim-table td { padding: 10px; border-bottom: 1px solid var(--ios-border); }
+
+        /* 底部导航 */
+        .tabs { display: flex; justify-content: space-around; background-color: var(--ios-card); border-top: 1px solid var(--ios-border); position: fixed; bottom: 0; left: 0; right: 0; padding: 6px 0 calc(6px + env(safe-area-inset-bottom)); z-index: 100; }
+        .tab-item { display: flex; flex-direction: column; align-items: center; font-size: 10px; color: var(--ios-secondary-text); background: none; border: none; flex: 1; }
+        .tab-item.active { color: var(--ios-blue); }
+        .tab-icon { font-size: 20px; margin-bottom: 2px; }
+
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .hidden { display: none; }
+        .collapsible-trigger { font-size: 13px; color: var(--ios-blue); background: none; border: none; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>网格交易控制台</h1>
+    </div>
+
+    <div class="container">
+        
+        <!-- 主账户动态真实看板 -->
+        <div class="dashboard" id="main-real-dashboard">
+            <div class="dashboard-header">
+                <div class="dashboard-title" id="pnl-dashboard-title">当前选择：全部股票</div>
+                <div class="stock-selector-wrap">
+                    <select id="dashboard-stock-filter" onchange="handleFilterChange()">
+                        <option value="ALL">全部股票</option>
+                    </select>
+                </div>
+            </div>
+            <div id="display-net-pnl" class="main-pnl pnl-positive">¥0.00</div>
+            <div class="stats-grid">
+                <div class="stat-item">
+                    <div class="label">全历史累计税费</div>
+                    <div id="display-total-fees" class="value">¥0.00</div>
+                </div>
+                <div class="stat-item">
+                    <div class="label">当前未平仓敞口</div>
+                    <div id="display-exposure" class="value">0 股</div>
+                </div>
+            </div>
+            <div id="dashboard-breakdown" class="dashboard-breakdown" style="display: none;"></div>
+        </div>
+
+        <!-- 标签页 1：主记账面板 -->
+        <div id="tab-console" class="tab-content active">
+            <!-- ⏳ 阶段周期动态核算舱 -->
+            <div class="card" id="stage-stats-card">
+                <div class="card-title">⏳ 阶段周期动态核算面板</div>
+                
+                <div class="preset-tags">
+                    <button class="tag-btn active" id="preset-all" onclick="setStagePreset('ALL')">全历史</button>
+                    <button class="tag-btn" id="preset-7d" onclick="setStagePreset('7D')">近 7 天</button>
+                    <button class="tag-btn" id="preset-30d" onclick="setStagePreset('30D')">近 30 天</button>
+                    <button class="tag-btn" id="preset-month" onclick="setStagePreset('MONTH')">本月内</button>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px;">
+                    <div>
+                        <label style="font-size: 11px; color: var(--ios-secondary-text);">阶段起点日期</label>
+                        <input type="date" id="stage-start-date" onchange="handleStageDateChange()" style="padding: 6px 10px; font-size: 13px;">
+                    </div>
+                    <div>
+                        <label style="font-size: 11px; color: var(--ios-secondary-text);">阶段终点日期</label>
+                        <input type="date" id="stage-end-date" onchange="handleStageDateChange()" style="padding: 6px 10px; font-size: 13px;">
+                    </div>
+                </div>
+
+                <div class="stage-grid">
+                    <div class="stage-box">
+                        <div class="s-label">阶段对冲净利</div>
+                        <div class="s-value pnl-positive" id="stage-net-pnl">¥0.00</div>
+                    </div>
+                    <div class="stage-box">
+                        <div class="s-label">阶段发生税费</div>
+                        <div class="s-value" id="stage-fees" style="color: var(--ios-red);">¥0.00</div>
+                    </div>
+                    <div class="stage-box">
+                        <div class="s-label">周转数/成交额</div>
+                        <div class="s-value" id="stage-summary" style="color: #5856d6;">0笔/¥0</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">录入交易流水 (真实记账)</div>
+                <div class="segmented-control">
+                    <button type="button" id="btn-type-buy" class="active buy" onclick="setTradeType('BUY')">买入 (BUY)</button>
+                    <button type="button" id="btn-type-sell" onclick="setTradeType('SELL')">卖出 (SELL)</button>
+                </div>
+                <div class="form-group">
+                    <label>交易日期与时间</label>
+                    <input type="datetime-local" id="input-date">
+                </div>
+                <div class="form-group">
+                    <label>股票名称/标的代码</label>
+                    <input type="text" id="input-stock" placeholder="例如: 000792">
+                </div>
+                <div class="form-group">
+                    <label>成交价格 (¥)</label>
+                    <input type="number" id="input-price" step="0.001" placeholder="例如: 7.00">
+                </div>
+                <div class="form-group">
+                    <label>成交数量 (股)</label>
+                    <input type="number" id="input-amount" step="1" placeholder="例如: 1000">
+                </div>
+                <button type="button" class="btn" onclick="submitManualTrade()">确认录入</button>
+            </div>
+
+            <div class="card">
+                <div class="card-title">
+                    全局费率与计税设置
+                    <button class="collapsible-trigger" onclick="toggleSection('settings-form')">展开/收起</button>
+                </div>
+                <div id="settings-form" class="hidden">
+                    <div class="form-group">
+                        <label>佣金比例 (万1.35请输入 0.000135)</label>
+                        <input type="number" id="setup-commission" step="0.000001" value="0.000135">
+                    </div>
+                    <div class="form-group">
+                        <label>单笔最低佣金限制 (¥，普通A股设5，无限制设0)</label>
+                        <input type="number" id="setup-min-fee" step="1" value="5">
+                    </div>
+                    <div class="form-group">
+                        <label>印花税率 (仅在SELL单边征收，万5设 0.0005)</label>
+                        <input type="number" id="setup-stamp-duty" step="0.0001" value="0.0005">
+                    </div>
+                    <button type="button" class="btn btn-secondary" onclick="saveSettings()">应用并存储费率</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 标签页 2：FIFO 真实配对链 -->
+        <div id="tab-ledger" class="tab-content">
+            <div class="card">
+                <div class="card-title">当前未平仓队列 (FIFO 核心层)</div>
+                <div id="queue-container"><p class="text-muted" style="text-align: center; padding: 10px;">暂无未平仓敞口</p></div>
+            </div>
+            <div class="card">
+                <div class="card-title">已实现对冲平仓明细</div>
+                <div id="matches-container"><p class="text-muted" style="text-align: center; padding: 10px;">暂无对冲平仓记录</p></div>
+            </div>
+        </div>
+
+        <!-- 标签页 3：历史流水修改 -->
+        <div id="tab-history" class="tab-content">
+            <div class="card">
+                <div class="card-title">原始交易历史流水维护</div>
+                <div id="history-container"><p class="text-muted" style="text-align: center; padding: 10px;">暂无历史录入记录</p></div>
+            </div>
+            <div style="padding: 0 8px;"><button class="btn btn-danger" onclick="clearAllData()">清空所有本地数据</button></div>
+        </div>
+
+        <!-- 标签页 4：高级量化确定性仿真舱 -->
+        <div id="tab-sandbox" class="tab-content">
+            <div class="card">
+                <div class="card-title">第一性原理 & 资产净值压力模拟舱</div>
+                
+                <div class="form-group">
+                    <label>📊 选择测试情境</label>
+                    <select id="sim-scenario-mode">
+                        <option value="RISE">情境 1：单边上涨（从基准价向上触及上限）</option>
+                        <option value="FALL">情境 2：单边下跌（从基准价向下探底至下限）</option>
+                        <option value="SHOCK">情境 3：区间宽幅震荡回归（基准 ➔ 下限 ➔ 回归基准）</option>
+                        <option value="V_SHOCK">情境 4：大 V 型逆转回路（基准 ➔ 下限 ➔ 暴涨至上限）</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>📐 步长计算模式</label>
+                    <select id="sim-gap-type" onchange="updateGapLabels()">
+                        <option value="VALUE">固定价差模式 (元)</option>
+                        <option value="PERCENT">固定百分比模式 (%)</option>
+                    </select>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group">
+                        <label>初始底仓股份 (股)</label>
+                        <input type="number" id="sim-init-qty" value="50000">
+                    </div>
+                    <div class="form-group">
+                        <label>原始成本基准价 (¥)</label>
+                        <input type="number" id="sim-base" step="0.01" value="7.00">
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group">
+                        <label>区间安全上限 (¥)</label>
+                        <input type="number" id="sim-range-high" step="0.01" value="10.00">
+                    </div>
+                    <div class="form-group">
+                        <label>区间安全下限 (¥)</label>
+                        <input type="number" id="sim-range-low" step="0.01" value="4.70">
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group">
+                        <label id="lbl-buy-gap">买入网格步长 (元)</label>
+                        <input type="number" id="sim-buy-gap" step="0.01" value="0.07">
+                    </div>
+                    <div class="form-group">
+                        <label id="lbl-sell-gap">卖出网格步长 (元)</label>
+                        <input type="number" id="sim-sell-gap" step="0.01" value="0.07">
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group">
+                        <label>触发每步买入 (股)</label>
+                        <input type="number" id="sim-buy-amount" step="100" value="1100">
+                    </div>
+                    <div class="form-group">
+                        <label>触发每步卖出 (股)</label>
+                        <input type="number" id="sim-sell-amount" step="100" value="1000">
+                    </div>
+                </div>
+
+                <button type="button" class="btn" style="background-color: #5856d6;" onclick="runDeterministicSimulation()">执行全局净值推演</button>
+            </div>
+            
+            <div class="card" id="sim-report-card">
+                <div class="card-title">🧪 极端场景对冲与资产净值测算诊断报告</div>
+                <div id="sim-result-summary" style="margin-bottom:14px;"></div>
+                <div id="sim-table-container">
+                    <p class="text-muted" style="text-align: center; padding: 10px;">尚未加载回测数据。</p>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 底部导航 -->
+    <div class="tabs">
+        <button class="tab-item active" id="nav-console" onclick="switchTab('console')"><span class="tab-icon">📊</span><span>控制台</span></button>
+        <button class="tab-item" id="nav-ledger" onclick="switchTab('ledger')"><span class="tab-icon">🔄</span><span>FIFO对冲</span></button>
+        <button class="tab-item" id="nav-history" onclick="switchTab('history')"><span class="tab-icon">📝</span><span>流水维护</span></button>
+        <button class="tab-item" id="nav-sandbox" onclick="switchTab('sandbox')"><span class="tab-icon">🧪</span><span>策略测试</span></button>
+    </div>
+
+    <script>
+        // --- 核心全局状态 ---
+        let state = { settings: { commRate: 0.000135, minFee: 5, stampRate: 0.0005 }, trades: [], filterStock: 'ALL' };
+        let currentInputType = 'BUY';
+
+        // --- 初始化数据与生命周期管理 ---
+        window.onload = function() {
+            initDateInput();
+            loadSettings();
+            loadTrades();
+            updateUI();
+            
+            // 离线 PWA 注册
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('./sw.js').catch(err => console.log(err));
+            }
+        };
+
+        function initDateInput() {
+            const now = new Date();
+            const offset = now.getTimezoneOffset() * 60000;
+            const localISOTime = (new Date(now - offset)).toISOString().slice(0, 16);
+            const dateInput = document.getElementById('input-date');
+            if (dateInput) dateInput.value = localISOTime;
+        }
+
+        function formatTimestamp(ts) {
+            if(!ts) return '--';
+            const d = new Date(ts);
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        }
+
+        function updateGapLabels() {
+            const type = document.getElementById('sim-gap-type').value;
+            document.getElementById('lbl-buy-gap').innerText = type === 'PERCENT' ? '买入网格步长 (%)' : '买入网格步长 (元)';
+            document.getElementById('lbl-sell-gap').innerText = type === 'PERCENT' ? '卖出网格步长 (%)' : '卖出网格步长 (元)';
+        }
+
+        function toggleSection(id) {
+            document.getElementById(id).classList.toggle('hidden');
+        }
+
+        function setTradeType(type) {
+            currentInputType = type;
+            document.getElementById('btn-type-buy').classList.toggle('active', type === 'BUY');
+            document.getElementById('btn-type-buy').classList.toggle('buy', type === 'BUY');
+            document.getElementById('btn-type-sell').classList.toggle('active', type === 'SELL');
+            document.getElementById('btn-type-sell').classList.toggle('sell', type === 'SELL');
+        }
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.tab-item').forEach(el => el.classList.remove('active'));
+            document.getElementById(`tab-${tabId}`).classList.add('active');
+            document.getElementById(`nav-${tabId}`).classList.add('active');
+        }
+
+        // --- 核心 FIFO 计算引擎 ---
+        function calculateMultiStockFIFO() {
+            let stocksInProject = [...new Set(state.trades.map(t => t.stockName.trim()))].filter(Boolean);
+            let globalSummary = { realizedPnL: 0, totalFees: 0, perStockResults: {} };
+
+            stocksInProject.forEach(stock => {
+                let stockTrades = state.trades.filter(t => t.stockName.trim() === stock).sort((a, b) => a.timestamp - b.timestamp);
+                let queue = [], matches = [], totalFees = 0, realizedPnL = 0;
+
+                let processed = stockTrades.map(t => {
+                    const volume = t.price * t.amount;
+                    let commission = volume * state.settings.commRate;
+                    if (commission < state.settings.minFee && state.settings.minFee > 0) commission = state.settings.minFee;
+                    let stampDuty = (t.type === 'SELL') ? (volume * state.settings.stampRate) : 0;
+                    return { ...t, remaining: t.amount, totalFee: commission + stampDuty };
+                });
+
+                processed.forEach(trade => {
+                    totalFees += trade.totalFee;
+                    let remainingToMatch = trade.amount;
+
+                    while (remainingToMatch > 0 && queue.length > 0 && queue[0].type !== trade.type) {
+                        let openOrder = queue[0];
+                        let matchedAmount = Math.min(remainingToMatch, openOrder.remaining);
+                        let grossProfit = (openOrder.type === 'BUY') ? (trade.price - openOrder.price) * matchedAmount : (openOrder.price - trade.price) * matchedAmount;
+
+                        let allocatedOpenFee = openOrder.totalFee * (matchedAmount / openOrder.amount);
+                        let allocatedCloseFee = trade.totalFee * (matchedAmount / trade.amount);
+                        let matchNetPnL = grossProfit - allocatedOpenFee - allocatedCloseFee;
+
+                        realizedPnL += matchNetPnL;
+                        matches.push({
+                            stockName: stock, openType: openOrder.type, openPrice: openOrder.price, closePrice: trade.price,
+                            amount: matchedAmount, gross: grossProfit, fees: allocatedOpenFee + allocatedCloseFee, net: matchNetPnL,
+                            closeTimestamp: trade.timestamp
+                        });
+
+                        remainingToMatch -= matchedAmount;
+                        openOrder.remaining -= matchedAmount;
+                        if (openOrder.remaining <= 0) queue.shift();
+                    }
+
+                    if (remainingToMatch > 0) {
+                        queue.push({
+                            type: trade.type, price: trade.price, amount: trade.amount, remaining: remainingToMatch,
+                            totalFee: trade.totalFee * (remainingToMatch / trade.amount)
+                        });
+                    }
+                });
+
+                let totalExposure = queue.reduce((sum, item) => sum + item.remaining, 0);
+                let signedExposure = (queue.length > 0 && queue[0].type === 'SELL') ? -totalExposure : totalExposure;
+                let currentQueueType = queue.length > 0 ? (queue[0].type === 'BUY' ? '买入持仓' : '卖出空头') : '已平仓';
+
+                globalSummary.perStockResults[stock] = {
+                    queue, matches, totalFees, realizedPnL, totalExposure, signedExposure, currentQueueType,
+                    exposureText: `${signedExposure} 股 (${currentQueueType})`
+                };
+                globalSummary.realizedPnL += realizedPnL;
+                globalSummary.totalFees += totalFees;
+            });
+            return globalSummary;
+        }
+
+        // --- 数据存储管理 ---
+        function saveSettings() {
+            state.settings.commRate = parseFloat(document.getElementById('setup-commission').value) || 0;
+            state.settings.minFee = parseFloat(document.getElementById('setup-min-fee').value) || 0;
+            state.settings.stampRate = parseFloat(document.getElementById('setup-stamp-duty').value) || 0;
+            localStorage.setItem('grid_settings', JSON.stringify(state.settings));
+            alert('费率配置存储成功！');
+            updateUI();
+        }
+
+        function loadSettings() {
+            let saved = localStorage.getItem('grid_settings');
+            if (saved) {
+                state.settings = JSON.parse(saved);
+                document.getElementById('setup-commission').value = state.settings.commRate;
+                document.getElementById('setup-min-fee').value = state.settings.minFee;
+                document.getElementById('setup-stamp-duty').value = state.settings.stampRate;
+            }
+        }
+
+        function loadTrades() {
+            let saved = localStorage.getItem('grid_trades');
+            if (saved) state.trades = JSON.parse(saved);
+        }
+
+        function submitManualTrade() {
+            let stock = document.getElementById('input-stock').value.trim().toUpperCase();
+            let price = parseFloat(document.getElementById('input-price').value);
+            let amount = parseInt(document.getElementById('input-amount').value);
+            let dateVal = document.getElementById('input-date').value;
+
+            if(!stock || !price || !amount || !dateVal) return alert('请完整填写表单！');
+
+            state.trades.push({
+                id: Date.now() + Math.random().toString(36).substr(2, 5),
+                stockName: stock, type: currentInputType, price: price, amount: amount,
+                timestamp: new Date(dateVal).getTime()
+            });
+
+            localStorage.setItem('grid_trades', JSON.stringify(state.trades));
+            document.getElementById('input-stock').value = '';
+            document.getElementById('input-price').value = '';
+            document.getElementById('input-amount').value = '';
+            updateUI();
+        }
+
+        function deleteTrade(id) {
+            state.trades = state.trades.filter(t => t.id !== id);
+            localStorage.setItem('grid_trades', JSON.stringify(state.trades));
+            updateUI();
+        }
+
+        function clearAllData() {
+            if(confirm('警告！这将永久抹除本地存储的全部真实对冲记账流水，确定吗？')) {
+                localStorage.clear();
+                state.trades = [];
+                updateUI();
+                location.reload();
+            }
+        }
+
+        function setStagePreset(mode) {
+            const startInput = document.getElementById('stage-start-date');
+            const endInput = document.getElementById('stage-end-date');
+            document.querySelectorAll('.preset-tags .tag-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById(`preset-${mode.toLowerCase()}`).classList.add('active');
+
+            const now = new Date();
+            const formatDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+            if (mode === '7D') {
+                let p = new Date(); p.setDate(now.getDate() - 7); startInput.value = formatDate(p); endInput.value = formatDate(now);
+            } else if (mode === '30D') {
+                let p = new Date(); p.setDate(now.getDate() - 30); startInput.value = formatDate(p); endInput.value = formatDate(now);
+            } else if (mode === 'MONTH') {
+                let f = new Date(now.getFullYear(), now.getMonth(), 1); startInput.value = formatDate(f); endInput.value = formatDate(now);
+            } else {
+                startInput.value = ''; endInput.value = '';
+            }
+            updateUI();
+        }
+
+        function handleStageDateChange() {
+            document.querySelectorAll('.preset-tags .tag-btn').forEach(b => b.classList.remove('active'));
+            updateUI();
+        }
+
+        function handleFilterChange() {
+            state.filterStock = document.getElementById('dashboard-stock-filter').value;
+            updateUI();
+        }
+
+        // --- 全局 UI 渲染（全自动无缝补全） ---
+        function updateUI() {
+            const matrix = calculateMultiStockFIFO();
+            const filterSelect = document.getElementById('dashboard-stock-filter');
+            const prevSelected = state.filterStock;
+            
+            filterSelect.innerHTML = '<option value="ALL">全部股票总计</option>';
+            Object.keys(matrix.perStockResults).forEach(stock => {
+                let opt = document.createElement('option'); opt.value = stock; opt.innerText = stock; filterSelect.appendChild(opt);
+            });
+            filterSelect.value = prevSelected;
+
+            let displayPnL = 0, displayFees = 0, displayExposureStr = "0 股";
+
+            if (state.filterStock === 'ALL') {
+                document.getElementById('pnl-dashboard-title').innerText = "当前选择：全部股票总览";
+                displayPnL = matrix.realizedPnL; displayFees = matrix.totalFees;
+                let expArr = [];
+                for(let s in matrix.perStockResults) {
+                    if(matrix.perStockResults[s].totalExposure > 0) expArr.push(`${s}:${matrix.perStockResults[s].signedExposure}股`);
+                }
+                displayExposureStr = expArr.length > 0 ? expArr.join(' | ') : "无任何未平持仓";
+            } else {
+                const spec = matrix.perStockResults[state.filterStock];
+                document.getElementById('pnl-dashboard-title').innerText = `当前选择：${state.filterStock}`;
+                if (spec) { displayPnL = spec.realizedPnL; displayFees = spec.totalFees; displayExposureStr = spec.exposureText; }
+            }
+
+            const pnlEl = document.getElementById('display-net-pnl');
+            pnlEl.innerText = `¥${displayPnL.toFixed(2)}`;
+            pnlEl.className = displayPnL >= 0 ? "main-pnl pnl-positive" : "main-pnl pnl-negative";
+            document.getElementById('display-total-fees').innerText = `¥${displayFees.toFixed(2)}`;
+            document.getElementById('display-exposure').innerText = displayExposureStr;
+
+            const breakdownEl = document.getElementById('dashboard-breakdown');
+            let breakdownHTML = '<div style="color: #9ca3af; font-size: 11px; margin-bottom: 6px; font-weight: 600;">个股真实账目贡献表：</div>';
+            let hasStocks = false;
+            for (let stockName in matrix.perStockResults) {
+                hasStocks = true;
+                const specData = matrix.perStockResults[stockName];
+                breakdownHTML += `<div class="breakdown-item"><span style="color:#e5e7eb;">📌 ${stockName}</span><span>净利: <strong class="${specData.realizedPnL>=0?'pnl-positive':'pnl-negative'}">¥${specData.realizedPnL.toFixed(2)}</strong> <small style="color:#9ca3af;">(${specData.signedExposure}股)</small></span></div>`;
+            }
+            breakdownEl.innerHTML = breakdownHTML; breakdownEl.style.display = hasStocks ? 'block' : 'none';
+
+            // 阶段过滤
+            const startVal = document.getElementById('stage-start-date').value;
+            const endVal = document.getElementById('stage-end-date').value;
+            let startTs = startVal ? new Date(startVal + " 00:00:00").getTime() : 0;
+            let endTs = endVal ? new Date(endVal + " 23:59:59").getTime() : Infinity;
+
+            let stageCount = 0, stageTurnover = 0, stageFees = 0, stageNetPnL = 0;
+
+            state.trades.forEach(t => {
+                if (state.filterStock !== 'ALL' && t.stockName.trim() !== state.filterStock) return;
+                if (t.timestamp >= startTs && t.timestamp <= endTs) {
+                    stageCount++; const turn = t.price * t.amount; stageTurnover += turn;
+                    let comm = turn * state.settings.commRate; if (comm < state.settings.minFee && state.settings.minFee > 0) comm = state.settings.minFee;
+                    stageFees += (comm + ((t.type === 'SELL') ? (turn * state.settings.stampRate) : 0));
+                }
+            });
+
+            for (let stock in matrix.perStockResults) {
+                if (state.filterStock !== 'ALL' && stock !== state.filterStock) continue;
+                matrix.perStockResults[stock].matches.forEach(m => {
+                    if (m.closeTimestamp >= startTs && m.closeTimestamp <= endTs) stageNetPnL += m.net;
+                });
+            }
+
+            const stagePnlEl = document.getElementById('stage-net-pnl');
+            stagePnlEl.innerText = `¥${stageNetPnL.toFixed(2)}`;
+            stagePnlEl.className = stageNetPnL >= 0 ? "s-value pnl-positive" : "s-value pnl-negative";
+            document.getElementById('stage-fees').innerText = `¥${stageFees.toFixed(2)}`;
+            document.getElementById('stage-summary').innerText = `${stageCount}笔/¥${stageTurnover >= 10000 ? (stageTurnover/10000).toFixed(1)+'万' : stageTurnover.toFixed(0)}`;
+
+            // 渲染持仓队列
+            const qContainer = document.getElementById('queue-container');
+            let qHTML = '';
+            for (let stock in matrix.perStockResults) {
+                if (state.filterStock !== 'ALL' && stock !== state.filterStock) continue;
+                matrix.perStockResults[stock].queue.forEach(q => {
+                    qHTML += `<div class="list-item"><div class="list-row"><div><span class="badge badge-stock">${stock}</span><span class="badge ${q.type==='BUY'?'badge-buy':'badge-sell'}">${q.type==='BUY'?'买入持仓':'卖出空头'}</span></div><strong>${q.remaining} 股</strong></div><div class="list-row text-muted" style="margin-top:4px;"><span>原始价格: ¥${q.price.toFixed(3)}</span><span>沉淀占用资金: ¥${(q.price*q.remaining).toFixed(2)}</span></div></div>`;
+                });
+            }
+            qContainer.innerHTML = qHTML || '<p class="text-muted" style="text-align:center;padding:10px;">暂无该筛选范围内的敞口</p>';
+
+            // 渲染平仓记录
+            const mContainer = document.getElementById('matches-container');
+            let mHTML = '';
+            for (let stock in matrix.perStockResults) {
+                if (state.filterStock !== 'ALL' && stock !== state.filterStock) continue;
+                matrix.perStockResults[stock].matches.forEach(m => {
+                    mHTML += `<div class="list-item"><div class="list-row"><div><span class="badge badge-stock">${stock}</span><span class="text-muted">${formatTimestamp(m.closeTimestamp)}</span></div><strong class="${m.net>=0?'pnl-positive':'pnl-negative'}">${m.net>=0?'+':''}¥${m.net.toFixed(2)}</strong></div><div class="matching-log">⚡ 成功对冲: ${m.amount}股 | 开仓:${m.openPrice.toFixed(2)} ➔ 平仓:${m.closePrice.toFixed(2)}<br>💰 毛利:¥${m.gross.toFixed(2)} | 双边摩擦税费:¥${m.fees.toFixed(2)}</div></div>`;
+                });
+            }
+            mContainer.innerHTML = mHTML || '<p class="text-muted" style="text-align:center;padding:10px;">暂无实现对冲历史</p>';
+
+            // 原始历史修改
+            const hContainer = document.getElementById('history-container');
+            let hHTML = '';
+            state.trades.slice().sort((a,b)=>b.timestamp - a.timestamp).forEach(t => {
+                hHTML += `<div class="list-item"><div class="list-row"><div><span class="badge badge-stock">${t.stockName}</span><span class="badge ${t.type==='BUY'?'badge-buy':'badge-sell'}">${t.type}</span> <small class="text-muted">${formatTimestamp(t.timestamp)}</small></div><strong>¥${t.price} * ${t.amount}股</strong></div><div class="action-links"><span class="del" onclick="deleteTrade('${t.id}')">⚡ 抹除此笔</span></div></div>`;
+            });
+            hContainer.innerHTML = hHTML || '<p class="text-muted" style="text-align:center;padding:10px;">尚无任何流水录入</p>';
+        }
+
+        // --- 高级量化仿真引擎实现 ---
+        function runDeterministicSimulation() {
+            const scenario = document.getElementById('sim-scenario-mode').value;
+            const gapType = document.getElementById('sim-gap-type').value;
+            const initQty = parseInt(document.getElementById('sim-init-qty').value) || 0;
+            const basePrice = parseFloat(document.getElementById('sim-base').value);
+            const highRange = parseFloat(document.getElementById('sim-range-high').value);
+            const lowRange = parseFloat(document.getElementById('sim-range-low').value);
+            const buyGap = parseFloat(document.getElementById('sim-buy-gap').value);
+            const sellGap = parseFloat(document.getElementById('sim-sell-gap').value);
+            const buyAmount = parseInt(document.getElementById('sim-buy-amount').value);
+            const sellAmount = parseInt(document.getElementById('sim-sell-amount').value);
+
+            // 构造价格波动路径
+            let pricePath = [basePrice];
+            if (scenario === 'RISE') {
+                let curr = basePrice; while(curr < highRange) { curr += (gapType==='PERCENT'? curr*sellGap*0.01 : sellGap); pricePath.push(curr); }
+            } else if (scenario === 'FALL') {
+                let curr = basePrice; while(curr > lowRange) { curr -= (gapType==='PERCENT'? curr*buyGap*0.01 : buyGap); pricePath.push(curr); }
+            } else if (scenario === 'SHOCK') {
+                let curr = basePrice; while(curr > lowRange) { curr -= (gapType==='PERCENT'? curr*buyGap*0.01 : buyGap); pricePath.push(curr); }
+                while(curr < basePrice) { curr += (gapType==='PERCENT'? curr*sellGap*0.01 : sellGap); pricePath.push(curr); }
+            } else if (scenario === 'V_SHOCK') {
+                let curr = basePrice; while(curr > lowRange) { curr -= (gapType==='PERCENT'? curr*buyGap*0.01 : buyGap); pricePath.push(curr); }
+                while(curr < highRange) { curr += (gapType==='PERCENT'? curr*sellGap*0.01 : sellGap); pricePath.push(curr); }
+            }
+
+            // 模拟推演核算
+            let currentQty = initQty;
+            let cash = 0; 
+            let initialEquity = initQty * basePrice;
+            let totalGridProfit = 0;
+            let buyOrders = Array(20).fill(0).map((_,i) => basePrice - (i+1)*buyGap); // 模拟挂单网格价格
+
+            let tableHTML = `<div class="sim-table-wrap"><table class="sim-table"><thead><tr><th>变动节点</th><th>方向</th><th>价格</th><th>当前股份</th><th>网格实现收益</th><th>资产净值(NAV)</th></tr></thead><tbody>`;
+
+            pricePath.forEach((price, index) => {
+                let action = "观望";
+                if(index > 0) {
+                    let prevPrice = pricePath[index-1];
+                    if (price < prevPrice && currentQty < initQty + 100*buyAmount) {
+                        action = "触发买入"; currentQty += buyAmount; cash -= buyAmount * price;
+                    } else if (price > prevPrice && currentQty >= sellAmount) {
+                        action = "触发卖出"; currentQty -= sellAmount; cash += sellAmount * price;
+                        totalGridProfit += (price - prevPrice) * sellAmount; // 简化对冲模型利差
+                    }
+                }
+                let currentEquity = currentQty * price + cash;
+                tableHTML += `<tr><td>#${index}</td><td>${action}</td><td>¥${price.toFixed(2)}</td><td>${currentQty} 股</td><td style="color:var(--ios-green)">¥${totalGridProfit.toFixed(1)}</td><td><strong>¥${currentEquity.toFixed(1)}</strong></td></tr>`;
+            });
+            tableHTML += `</tbody></table></div>`;
+
+            let finalPrice = pricePath[pricePath.length - 1];
+            let finalEquity = currentQty * finalPrice + cash;
+            let maxDrawdown = ((finalEquity - initialEquity)/initialEquity * 100);
+
+            document.getElementById('sim-result-summary').innerHTML = `<div style="background:#f2f2f7; padding:12px; border-radius:8px; font-size:13px;">🎯 推演终点股价: <strong>¥${finalPrice.toFixed(2)}</strong><br>💵 模拟最终净资产: <strong>¥${finalEquity.toFixed(2)}</strong> (初值: ¥${initialEquity.toFixed(2)})<br>📊 期间纯网格套利净利: <span style="color:var(--ios-green);font-weight:700;">+¥${totalGridProfit.toFixed(2)}</span><br>⚠️ 终点资产相对净值波动: <span style="${maxDrawdown>=0?'color:var(--ios-green)':'color:var(--ios-red)'}">${maxDrawdown.toFixed(2)}%</span></div>`;
+            document.getElementById('sim-table-container').innerHTML = tableHTML;
+        }
+    </script>
+</body>
+</html>
